@@ -9,7 +9,6 @@ extern "C" {
 #include <cstdlib>
 #include <mutex>
 #include <optional>
-#include <regex>
 #include <thread>
 #include <stdexcept>
 #include <utility>
@@ -73,7 +72,6 @@ HttpTransfer::~HttpTransfer() {
 HttpTransfer::HttpTransfer(HttpTransfer&& other) noexcept
 	: curlEasy(std::exchange(other.curlEasy, nullptr)),
 	  headers_(std::exchange(other.headers_, nullptr)),
-	  contentLength(other.contentLength),
 	  request(std::move(other.request)),
 	  response(std::move(other.response)),
 	  policy(std::move(other.policy)),
@@ -129,7 +127,6 @@ void HttpTransfer::reset() {
 		curl_easy_reset(this->curlEasy);
 
 	this->settings_.applyCurlEasySettings(this->curlEasy);
-	this->contentLength = 0;
 	this->response = HttpResponse{};
 	this->uploadedBytes_.reset();
 	this->downloadedBytes_.reset();
@@ -217,8 +214,13 @@ size_t HttpTransfer::body_cb(void* ptr, size_t size, size_t nmemb, void* data) {
 
 	if(transfer->response.transferInfo.ttfb == 0)
 		transfer->response.transferInfo.ttfb = current_time() - transfer->response.transferInfo.startAt;
-	if(transfer->contentLength > transfer->response.body.capacity() && transfer->contentLength <= maxSize)
-		transfer->response.body.reserve(transfer->contentLength);
+	if (transfer->response.body.empty()) {
+		curl_off_t length = -1;
+		if (curl_easy_getinfo(transfer->curlEasy, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &length) == CURLE_OK &&
+		    length > 0 && static_cast<std::uintmax_t>(length) <= maxSize &&
+		    static_cast<std::uintmax_t>(length) > transfer->response.body.capacity())
+			transfer->response.body.reserve(static_cast<size_t>(length));
+	}
 
 	transfer->response.body.append(static_cast<const char*>(ptr), chunkSize);
 	return chunkSize;
@@ -244,18 +246,6 @@ size_t HttpTransfer::header_cb(void* ptr, size_t size, size_t nmemb, void* data)
 		return len;
 
 	transfer->response.headers.emplace_back(sv);
-
-	// Parse content-length for pre-allocation
-	static const std::regex contentLengthRegex("^content-length:\\s*(\\d+)", std::regex::icase);
-	std::match_results<std::string_view::const_iterator> match;
-	if (std::regex_search(sv.begin(), sv.end(), match, contentLengthRegex)) {
-		unsigned long long parsed = std::strtoull(match[1].str().c_str(), nullptr, 10);
-		const size_t maxSize = transfer->response.body.max_size();
-		if (parsed > 0 && parsed <= maxSize)
-			transfer->contentLength = static_cast<size_t>(parsed);
-		else
-			transfer->contentLength = 0;
-	}
 
 	return len;
 }
