@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 
 namespace http_client {
 namespace retry {

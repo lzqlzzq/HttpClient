@@ -74,3 +74,5 @@ struct RetryPolicy {
 };
 
 } // namespace http_client
+
+#include "RetryStrategies.hpp"

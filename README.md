@@ -8,14 +8,12 @@ It provides:
 - async/concurrent requests via pooled `HttpClient`
 - runtime transfer control (`cancel`, `pause`, `resume`)
 - pluggable retry condition + backoff scheduling
-- hashing helpers based on OpenSSL EVP
 
 ## Requirements
 
 - C++17 compiler
 - CMake >= 3.14
-- OpenSSL
-- libcurl >= 8.10.0 (or vendored curl auto-built by CMake)
+- libcurl >= 8.10.0
 
 ## Build
 
@@ -34,10 +32,18 @@ cmake --build build
 ./build/example
 ```
 
+### Build and run tests
+
+```bash
+cmake -S . -B build -DHTTPCLIENT_BUILD_TESTS=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
 Notes:
 
 - `HTTPCLIENT_BUILD_EXAMPLES` controls only `examples/example.cpp`.
-- If system libcurl is missing or too old, CMake fetches and builds `curl-8_11_1` with HTTP-only options.
+- CMake resolves `libcurl` via `find_package(CURL 8.10.0 REQUIRED)`. Pass `-DCMAKE_PREFIX_PATH=<curl-prefix>` if your libcurl >= 8.10.0 installation is in a non-standard prefix.
 
 ## Integrate In Your Project
 
@@ -45,7 +51,7 @@ Notes:
 
 ```cmake
 add_subdirectory(path/to/HttpClient)
-target_link_libraries(your_target PRIVATE HttpClient)
+target_link_libraries(your_target PRIVATE HttpClient::HttpClient)
 ```
 
 ### Option 2: CMake `FetchContent`
@@ -60,7 +66,14 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(HttpClient)
 
-target_link_libraries(your_target PRIVATE HttpClient)
+target_link_libraries(your_target PRIVATE HttpClient::HttpClient)
+```
+
+### Option 3: Installed package (`find_package`)
+
+```cmake
+find_package(HttpClient REQUIRED)
+target_link_libraries(your_target PRIVATE HttpClient::HttpClient)
 ```
 
 ## Usage
@@ -69,7 +82,8 @@ target_link_libraries(your_target PRIVATE HttpClient)
 
 `maxConcurrentRequests` limits admitted requests (default 12), independently of
 `maxConnections`, the libcurl connection cache size (default 24).
-Paused transfers and requests waiting for retry release their request slots.
+`send_request` blocks when all request slots are occupied until an active transfer
+finishes, pauses, or enters retry backoff.
 `maxHostConnections` and `maxTotalConnections` limit active connections, not
 requests; zero means unlimited for these two libcurl settings.
 Both client constructors use the same defaults. Settings must outlive the client.
@@ -129,9 +143,16 @@ auto resp = http_client::HttpClient::Request(req);
 
 ### Cancel / pause / resume
 
+`pause()` and `resume()` are processed asynchronously on the worker thread.
+Wait until `get_state()` transitions from `Pause` to `Paused` before calling `resume()`.
+Calling `cancel()` rejects `future.get()` with `std::runtime_error`.
+
 ```cpp
 auto state = http_client::HttpClient::SendRequest(req);
 state->pause();
+while (state->get_state() == http_client::HttpClient::TransferState::Pause) {
+    std::this_thread::yield();
+}
 state->resume();
 // state->cancel();
 auto resp = state->future.get();
@@ -158,15 +179,6 @@ Default `RetryPolicy()`:
 - `totalTimeout = 0` (unbounded total time)
 - `shouldRetry = retry::defaultCondition()`
 - `getNextRetryTime = retry::exponentialBackoff()`
-
-### Hash helper
-
-```cpp
-#include "httpclient/HashHelper.hpp"
-
-std::string bin = http_client::Hash::sha256("hello");
-std::string hex = http_client::Hash::hexdigest(bin);
-```
 
 ## API Summary
 

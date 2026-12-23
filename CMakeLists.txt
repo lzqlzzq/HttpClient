@@ -12,57 +12,21 @@ option(HTTPCLIENT_BUILD_TESTS "Build HttpClient tests" OFF)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-# Find libcurl
-find_package(CURL 8.10.0 QUIET)
-find_package(OpenSSL REQUIRED)
-
-add_library(mycurl INTERFACE)
-
-if (CURL_FOUND)
-    message(STATUS "Using system libcurl: ${CURL_VERSION_STRING}")
-    target_link_libraries(mycurl INTERFACE CURL::libcurl)
-else()
-    message(STATUS "System libcurl not found or too old; building vendored curl")
-
-    include(FetchContent)
-
-    # Build configuration
-    set(BUILD_CURL_EXE OFF CACHE BOOL "" FORCE)
-    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-    set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
-    set(BUILD_LIBCURL_DOCS OFF CACHE BOOL "" FORCE)
-    set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(USE_LIBIDN2 OFF CACHE BOOL "" FORCE)
-    set(CURL_USE_LIBPSL OFF CACHE BOOL "" FORCE)
-
-    # Protocol configuration - HTTP(S) only
-    set(HTTP_ONLY ON CACHE BOOL "" FORCE)
-
-    # Fetch curl from GitHub
-    FetchContent_Declare(
-        curl
-        GIT_REPOSITORY https://github.com/curl/curl.git
-        GIT_TAG        curl-8_11_1
-        GIT_SHALLOW    TRUE
-    )
-    FetchContent_MakeAvailable(curl)
-
-    target_link_libraries(mycurl INTERFACE libcurl_static)
-    target_compile_definitions(mycurl INTERFACE CURL_STATICLIB)
-endif()
-
-# Alias for curl
-add_library(MyCurl::curl ALIAS mycurl)
+# Dependencies
+find_package(CURL 8.10.0 REQUIRED)
+find_package(Threads REQUIRED)
 
 # HttpClient library
 add_library(HttpClient
     src/HttpClient.cpp
-    src/HashHelper.cpp
 )
+add_library(HttpClient::HttpClient ALIAS HttpClient)
+
 set_target_properties(HttpClient PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN YES
 )
+target_compile_features(HttpClient PUBLIC cxx_std_17)
 target_include_directories(HttpClient
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -75,16 +39,9 @@ else()
     target_compile_definitions(HttpClient PUBLIC HTTPCLIENT_STATIC_DEFINE)
 endif()
 target_link_libraries(HttpClient
-    PRIVATE
-        $<BUILD_INTERFACE:MyCurl::curl>
-        $<BUILD_INTERFACE:OpenSSL::Crypto>
-        $<INSTALL_INTERFACE:CURL::libcurl>
-        $<INSTALL_INTERFACE:OpenSSL::Crypto>
-    INTERFACE
-        $<BUILD_INTERFACE:MyCurl::curl>
-        $<BUILD_INTERFACE:OpenSSL::Crypto>
-        $<INSTALL_INTERFACE:CURL::libcurl>
-        $<INSTALL_INTERFACE:OpenSSL::Crypto>
+    PUBLIC
+        CURL::libcurl
+        Threads::Threads
 )
 
 install(TARGETS HttpClient
@@ -127,17 +84,14 @@ endif()
 
 if(HTTPCLIENT_BUILD_TESTS)
     enable_testing()
-    find_package(Threads REQUIRED)
 
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/ThroughputTrackerTest.cpp")
-        add_executable(throughput_tracker_test tests/ThroughputTrackerTest.cpp)
-        target_include_directories(throughput_tracker_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-        target_link_libraries(throughput_tracker_test PRIVATE Threads::Threads)
-        add_test(NAME throughput_tracker_test COMMAND throughput_tracker_test)
-    endif()
+    add_executable(throughput_tracker_test tests/ThroughputTrackerTest.cpp)
+    target_link_libraries(throughput_tracker_test PRIVATE HttpClient)
+    add_test(NAME throughput_tracker_test COMMAND throughput_tracker_test)
+    set_tests_properties(throughput_tracker_test PROPERTIES TIMEOUT 15)
 
     add_executable(connection_settings_test tests/ConnectionSettingsTest.cpp)
-    target_link_libraries(connection_settings_test PRIVATE HttpClient Threads::Threads)
+    target_link_libraries(connection_settings_test PRIVATE HttpClient)
     add_test(NAME connection_settings_test COMMAND connection_settings_test)
     set_tests_properties(connection_settings_test PROPERTIES TIMEOUT 15)
 

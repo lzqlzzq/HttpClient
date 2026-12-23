@@ -522,7 +522,7 @@ void HttpClient::worker_loop() {
 		curl_multi_poll(multi_, nullptr, 0, poll_timeout, NULL);
 
 		// Handle stop
-		if (this->stop_.load()) [[unlikely]] {
+		if (this->stop_.load()) {
 			std::unique_lock<std::mutex> lk(this->mutex_);
 
 			for (auto it = transfers.begin(); it != transfers.end(); ++it) {
